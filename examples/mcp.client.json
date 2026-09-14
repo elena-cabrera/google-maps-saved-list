@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "google-maps-saved-list": {
+      "command": "python3",
+      "args": [
+        "/ABS/PATH/to/google-maps-saved-list/skills/google-maps-saved-list/mcp/server.py"
+      ]
+    }
+  }
+}
