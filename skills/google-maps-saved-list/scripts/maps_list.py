@@ -15,7 +15,9 @@ import json
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from html import unescape
 from pathlib import Path
@@ -122,8 +124,10 @@ def _fetch_by_api_url(api_url: str) -> dict[str, Any]:
 
 def _parse_getlist(raw: str, list_id: str | None, source_url: str | None) -> dict[str, Any]:
     data = _strip_xssi(raw)
-    root = data[0]
-    items = root[8] if isinstance(root, list) and len(root) > 8 else []
+    root = data[0] if isinstance(data, list) and data else None
+    if not isinstance(root, list):
+        raise ValueError("Google returned no list. Is it shared (anyone with the link)?")
+    items = root[8] if isinstance(root, list) and len(root) > 8 and root[8] else []
     places: list[dict[str, Any]] = []
     named = 0
     empty = 0
@@ -151,11 +155,18 @@ def _parse_getlist(raw: str, list_id: str | None, source_url: str | None) -> dic
             named += 1
         else:
             empty += 1
+        # The ids here (/g/…, /m/…) aren't the place ids Maps links take, so
+        # link to a search for the place instead.
         gurl = None
-        if gpid:
-            gurl = f"https://www.google.com/maps/place/?q=place_id:{gpid}"
-        elif lat is not None and lng is not None:
-            gurl = f"https://www.google.com/maps/search/?api=1&query={lat},{lng}"
+        where = address or name
+        if name and address and name not in address:
+            where = f"{name}, {address}"
+        if not where and lat is not None and lng is not None:
+            where = f"{lat},{lng}"
+        if where:
+            gurl = "https://www.google.com/maps/search/?" + urllib.parse.urlencode(
+                {"api": 1, "query": where}
+            )
         places.append(
             {
                 "name": name or None,
@@ -225,13 +236,19 @@ def fetch_list(alias: str, *, force: bool = False) -> dict[str, Any]:
     return data
 
 
+def _fold(text: str) -> str:
+    """Lowercase without accents, so "chamberi" finds "Chamberí"."""
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
 def _haystack(place: dict[str, Any]) -> str:
     parts = [
         place.get("name") or "",
         place.get("note") or "",
         place.get("address") or "",
     ]
-    return " ".join(parts).lower()
+    return _fold(" ".join(parts))
 
 
 def search_places(
@@ -241,7 +258,7 @@ def search_places(
     match: str = "all",
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
-    tokens = [t for t in re.split(r"\s+", query.strip().lower()) if t]
+    tokens = [t for t in re.split(r"\s+", _fold(query).strip()) if t]
     places = data.get("places") or []
     if not tokens:
         out = places
